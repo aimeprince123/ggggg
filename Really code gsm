@@ -1,0 +1,187 @@
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <HardwareSerial.h>
+
+// LCD SETTINGS
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// SOUND SENSOR
+#define SOUND_PIN 34
+
+// LED
+#define LED_PIN 23
+
+// GSM SIM800L
+#define GSM_RX 16
+#define GSM_TX 17
+
+HardwareSerial gsm(2);
+
+// PHONE NUMBER
+const char phoneNumber[] = "+250780986245";
+
+// SOUND SENSITIVITY
+const int SOUND_THRESHOLD = 250;
+
+// CALL SETTINGS
+bool callActive = false;
+unsigned long callStartTime = 0;
+unsigned long lastCallTime = 0;
+
+const unsigned long CALL_DURATION = 20000;
+const unsigned long CALL_COOLDOWN = 60000;
+
+int getSoundLevel() {
+  int soundMin = 4095;
+  int soundMax = 0;
+
+  for (int i = 0; i < 80; i++) {
+    int value = analogRead(SOUND_PIN);
+
+    if (value < soundMin) {
+      soundMin = value;
+    }
+
+    if (value > soundMax) {
+      soundMax = value;
+    }
+
+    delay(1);
+  }
+
+  return soundMax - soundMin;
+}
+
+// MAKE CALL
+void makeCall() {
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("SOUND DETECTED!");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Calling...");
+
+  digitalWrite(LED_PIN, HIGH);
+
+  Serial.println("Checking GSM Network...");
+
+  gsm.println("AT+CREG?");
+  delay(1000);
+
+  while (gsm.available()) {
+    Serial.write(gsm.read());
+  }
+
+  Serial.println("Making emergency call...");
+
+  gsm.print("ATD");
+  gsm.print(phoneNumber);
+  gsm.println(";");
+
+  delay(1000);
+
+  while (gsm.available()) {
+    Serial.write(gsm.read());
+  }
+
+  callActive = true;
+  callStartTime = millis();
+  lastCallTime = millis();
+}
+
+void setup() {
+
+  Serial.begin(115200);
+
+  pinMode(SOUND_PIN, INPUT);
+  pinMode(LED_PIN, OUTPUT);
+
+  digitalWrite(LED_PIN, LOW);
+
+  analogReadResolution(12);
+
+  // LCD INITIALIZATION
+  Wire.begin(21, 22);
+
+  lcd.init();
+  lcd.backlight();
+
+  // GSM INITIALIZATION
+  gsm.begin(9600, SERIAL_8N1, GSM_RX, GSM_TX);
+
+  lcd.setCursor(0, 0);
+  lcd.print("SMART SOUND");
+
+  lcd.setCursor(0, 1);
+  lcd.print("SYSTEM STARTING");
+
+  delay(2000);
+
+  gsm.println("AT");
+  delay(1000);
+
+  gsm.println("ATE0");
+  delay(500);
+
+  lcd.clear();
+
+  lcd.setCursor(0, 0);
+  lcd.print("SYSTEM READY");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Monitoring...");
+
+  Serial.println("System ready.");
+}
+
+void loop() {
+
+  int soundLevel = getSoundLevel();
+
+  Serial.print("Sound Level: ");
+  Serial.println(soundLevel);
+
+  // END CALL AFTER 20 SECONDS
+  if (callActive) {
+
+    if (millis() - callStartTime >= CALL_DURATION) {
+
+      gsm.println("ATH");
+
+      callActive = false;
+
+      digitalWrite(LED_PIN, LOW);
+
+      lcd.clear();
+
+      lcd.setCursor(0, 0);
+      lcd.print("CALL FINISHED");
+
+      lcd.setCursor(0, 1);
+      lcd.print("Monitoring...");
+
+      Serial.println("Call ended.");
+    }
+
+    return;
+  }
+
+  // DISPLAY SOUND LEVEL
+  lcd.setCursor(0, 0);
+  lcd.print("Sound Level:    ");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Monitoring...   ");
+
+  // DETECT LOUD SOUND
+  if (soundLevel > SOUND_THRESHOLD) {
+
+    if (millis() - lastCallTime >= CALL_COOLDOWN) {
+
+      makeCall();
+
+    }
+  }
+}
