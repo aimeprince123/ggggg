@@ -1,0 +1,297 @@
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <HardwareSerial.h>
+
+// LCD SETTINGS
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// SOUND SENSOR
+#define SOUND_PIN 34
+
+// LED
+#define LED_PIN 23
+
+// GSM SIM800L
+#define GSM_RX 16
+#define GSM_TX 17
+
+HardwareSerial gsm(2);
+
+// PHONE NUMBER
+const char phoneNumber[] = "+250780986245";
+
+// SOUND SETTINGS
+const int SOUND_THRESHOLD = 250;
+
+// CALL SETTINGS
+bool callActive = false;
+unsigned long callStartTime = 0;
+unsigned long lastCallTime = 0;
+
+const unsigned long CALL_DURATION = 20000;
+const unsigned long CALL_COOLDOWN = 60000;
+
+// GSM STATUS
+bool gsmReady = false;
+
+// READ SOUND LEVEL
+int getSoundLevel() {
+  int soundMin = 4095;
+  int soundMax = 0;
+
+  for (int i = 0; i < 80; i++) {
+    int value = analogRead(SOUND_PIN);
+
+    if (value < soundMin) {
+      soundMin = value;
+    }
+
+    if (value > soundMax) {
+      soundMax = value;
+    }
+
+    delay(1);
+  }
+
+  return soundMax - soundMin;
+}
+
+// READ GSM RESPONSE
+String readGSM(unsigned long timeout) {
+  String response = "";
+  unsigned long start = millis();
+
+  while (millis() - start < timeout) {
+    while (gsm.available()) {
+      char c = gsm.read();
+      response += c;
+      Serial.write(c);
+    }
+  }
+
+  return response;
+}
+
+// SEND GSM COMMAND
+String sendCommand(String command, unsigned long timeout) {
+  while (gsm.available()) {
+    gsm.read();
+  }
+
+  Serial.print("Sending: ");
+  Serial.println(command);
+
+  gsm.println(command);
+
+  return readGSM(timeout);
+}
+
+// CHECK GSM NETWORK
+bool checkNetwork() {
+
+  Serial.println("Checking SIM card...");
+
+  String sim = sendCommand("AT+CPIN?", 1500);
+
+  if (sim.indexOf("READY") == -1) {
+    Serial.println("SIM CARD NOT READY");
+    return false;
+  }
+
+  Serial.println("Checking network...");
+
+  String network = sendCommand("AT+CREG?", 1500);
+
+  if (network.indexOf(",1") == -1 &&
+      network.indexOf(",5") == -1) {
+
+    Serial.println("NETWORK NOT REGISTERED");
+    return false;
+  }
+
+  Serial.println("NETWORK READY");
+
+  return true;
+}
+
+// MAKE PHONE CALL
+void makeCall() {
+
+  if (!checkNetwork()) {
+
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("GSM NO NETWORK");
+
+    lcd.setCursor(0, 1);
+    lcd.print("Check SIM/Signal");
+
+    digitalWrite(LED_PIN, LOW);
+
+    return;
+  }
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("SOUND DETECTED!");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Calling...");
+
+  digitalWrite(LED_PIN, HIGH);
+
+  Serial.println("Making emergency call...");
+
+  String response = sendCommand(
+    String("ATD") + phoneNumber + ";",
+    3000
+  );
+
+  if (response.indexOf("ERROR") != -1 ||
+      response.indexOf("NO CARRIER") != -1) {
+
+    Serial.println("CALL FAILED");
+
+    gsm.println("ATH");
+
+    digitalWrite(LED_PIN, LOW);
+
+    lcd.clear();
+    lcd.print("CALL FAILED");
+
+    return;
+  }
+
+  callActive = true;
+  callStartTime = millis();
+  lastCallTime = millis();
+
+  Serial.println("CALL COMMAND SENT");
+}
+
+// GSM INITIALIZATION
+void initializeGSM() {
+
+  gsm.begin(9600, SERIAL_8N1, GSM_RX, GSM_TX);
+
+  delay(2000);
+
+  String response = sendCommand("AT", 1000);
+
+  if (response.indexOf("OK") == -1) {
+    Serial.println("GSM NOT RESPONDING");
+    gsmReady = false;
+    return;
+  }
+
+  sendCommand("ATE0", 500);
+
+  gsmReady = true;
+
+  Serial.println("GSM INITIALIZED");
+}
+
+// SETUP
+void setup() {
+
+  Serial.begin(115200);
+
+  pinMode(SOUND_PIN, INPUT);
+  pinMode(LED_PIN, OUTPUT);
+
+  digitalWrite(LED_PIN, LOW);
+
+  analogReadResolution(12);
+
+  Wire.begin(21, 22);
+
+  lcd.init();
+  lcd.backlight();
+
+  lcd.setCursor(0, 0);
+  lcd.print("SMART SOUND");
+
+  lcd.setCursor(0, 1);
+  lcd.print("STARTING...");
+
+  initializeGSM();
+
+  delay(1000);
+
+  lcd.clear();
+
+  if (gsmReady) {
+    lcd.setCursor(0, 0);
+    lcd.print("GSM INITIALIZED");
+  } else {
+    lcd.setCursor(0, 0);
+    lcd.print("GSM ERROR");
+  }
+
+  lcd.setCursor(0, 1);
+  lcd.print("Monitoring...");
+
+  Serial.println("SYSTEM READY");
+}
+
+// MAIN LOOP
+void loop() {
+
+  int soundLevel = getSoundLevel();
+
+  Serial.print("Sound Level: ");
+  Serial.println(soundLevel);
+
+  // END CALL AFTER 20 SECONDS
+  if (callActive) {
+
+    if (millis() - callStartTime >= CALL_DURATION) {
+
+      Serial.println("Ending call...");
+
+      gsm.println("ATH");
+
+      delay(1000);
+
+      callActive = false;
+
+      digitalWrite(LED_PIN, LOW);
+
+      lcd.clear();
+
+      lcd.setCursor(0, 0);
+      lcd.print("CALL FINISHED");
+
+      lcd.setCursor(0, 1);
+      lcd.print("Monitoring...");
+
+      Serial.println("CALL ENDED");
+    }
+
+    return;
+  }
+
+  // DISPLAY SOUND LEVEL
+  lcd.setCursor(0, 0);
+  lcd.print("Sound Level:    ");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Monitoring...   ");
+
+  // DETECT LOUD SOUND
+  if (soundLevel > SOUND_THRESHOLD) {
+
+    if (millis() - lastCallTime >= CALL_COOLDOWN) {
+
+      if (gsmReady) {
+        makeCall();
+      } else {
+        Serial.println("GSM NOT READY");
+        initializeGSM();
+      }
+
+    }
+  }
+
+}
