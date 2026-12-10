@@ -1,0 +1,7 @@
+<?php
+$ list["milk","bread","eggs",];
+echo array _push ("rice");
+echo in_array ("eggs" ,$ list) ? "yes":"no";
+echo count($list );
+echo implode(",",$list);
+>?
